@@ -270,8 +270,11 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
     text-align:center;
     filter: drop-shadow(0 10px 24px rgba(0,0,0,.45));
 }
-#preview img{
+/* Превью — это постоянный <canvas>: чек перерисовывается «на месте», без замены
+   элементов в DOM, поэтому страница больше не дёргается при каждом обновлении. */
+#preview canvas{
     width:260px;
+    height:auto;
     background:#fff;
     border-radius:4px 4px 0 0;
     display:inline-block;
@@ -280,12 +283,14 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
     mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
 }
 
-canvas { display:none; }
+/* Мягкое появление чека на месте меню после 4-го блюда */
+#preview.reveal{ animation: previewIn .22s ease both; }
+@keyframes previewIn{ from{ opacity:0; } to{ opacity:1; } }
 
 @media (max-width:480px){
   .item { font-size:16px; padding:15px 16px; }
   h2 { font-size:20px; }
-  #preview img{ width:240px; }
+  #preview canvas{ width:240px; }
   #participantInput { font-size:16px; }
 }
 
@@ -464,9 +469,7 @@ body{
 </div>
 <button class="main" id="resetBtn" onclick="resetPage()">Сброс</button>
 
-<div id="preview"></div>
-
-<canvas id="canvas"></canvas>
+<div id="preview"><canvas id="previewCanvas" width="300" height="400"></canvas></div>
 
 <script>
 let historyStack = [];
@@ -608,12 +611,9 @@ function updateStepRail(){
 }
 
 // ===== Общая отрисовка чека (и для превью, и для сохранения) =====
-function renderReceiptToCanvas({ download = false } = {}) {
-  const canvas = document.getElementById("canvas");
+// Рисуем в переданный canvas с коэффициентом плотности scale.
+function drawReceipt(canvas, scale) {
   const ctx = canvas.getContext("2d");
-
-  // Увеличиваем качество скачиваемого чека в 2 раза
-  const scale = download ? 2 : 1;
 
   const width = 300;
   const lineHeight = 28;
@@ -624,8 +624,12 @@ function renderReceiptToCanvas({ download = false } = {}) {
   const emptyLines = 1;
 
   const height = topPadding + bottomPadding + (selectedWords.length + emptyLines + 1) * lineHeight;
-  canvas.width = Math.round(width * scale);
-  canvas.height = Math.round(height * scale);
+
+  // Размер меняем только если он реально изменился (смена размера очищает холст)
+  const pxW = Math.round(width * scale);
+  const pxH = Math.round(height * scale);
+  if (canvas.width !== pxW) canvas.width = pxW;
+  if (canvas.height !== pxH) canvas.height = pxH;
   // Рисуем в «логических» пикселях, но с увеличенной плотностью
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
@@ -635,12 +639,12 @@ function renderReceiptToCanvas({ download = false } = {}) {
 
   // ===== Лого (если есть) =====
   // Рисуем в верхней части, по центру
-  if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
+  if (logoReady()) {
     const maxW = 280;
     const maxH = 140;
-    const scale = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
-    const drawW = Math.round(logoImg.naturalWidth * scale);
-    const drawH = Math.round(logoImg.naturalHeight * scale);
+    const k = Math.min(maxW / logoImg.naturalWidth, maxH / logoImg.naturalHeight);
+    const drawW = Math.round(logoImg.naturalWidth * k);
+    const drawH = Math.round(logoImg.naturalHeight * k);
     const x = Math.round((width - drawW) / 2);
     const y = 10;
     ctx.drawImage(logoImg, x, y, drawW, drawH);
@@ -698,10 +702,9 @@ function renderReceiptToCanvas({ download = false } = {}) {
   for(let i = 0; i < emptyLines; i++) y += lineHeight;
 
   // футер
- const now = getOffsetTime();
   ctx.textAlign = "center";
   ctx.font = "16px sans-serif";
-  ctx.fillText(`${now.toLocaleDateString()} ${now.toLocaleTimeString()}`, width / 2, y + 10);
+  ctx.fillText(receiptStamp(), width / 2, y + 10);
   // Спасибо: с именем или без
   ctx.font = "18px sans-serif";
   if (participant && participant.trim()) {
@@ -712,23 +715,32 @@ function renderReceiptToCanvas({ download = false } = {}) {
     ctx.fillText(`Спасибо`, width / 2, y + 40);
     ctx.fillText("за выбор нашего ресторана", width / 2, y + 60);
   }
-
-  if (download) {
-    const link = document.createElement("a");
-    link.download = "cheque.jpg";
-    link.href = canvas.toDataURL("image/jpeg", 0.95);
-    link.click();
-    return;
-  }
-
-  // Превью
-  const dataUrl = canvas.toDataURL("image/jpeg");
-  document.getElementById("preview").innerHTML = `<img src="${dataUrl}" alt="Чек">`;
 }
 
-// ===== Обновление превью чека (всегда) =====
+function logoReady(){
+  return !!(logoImg && logoImg.complete && logoImg.naturalWidth > 0);
+}
+
+// Строка даты/времени на чеке (с учётом смещения)
+function receiptStamp(){
+  const now = getOffsetTime();
+  return `${now.toLocaleDateString()} ${now.toLocaleTimeString()}`;
+}
+
+// ===== Превью чека =====
+// Один постоянный canvas: перерисовываем содержимое «на месте».
+// Раньше превью каждый раз заменялось новой <img> (innerHTML), из-за чего
+// блок на миг схлопывался и всё, что ниже (кнопка, время), прыгало вверх-вниз.
+const previewCanvas = document.getElementById("previewCanvas");
+const PREVIEW_SCALE = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 2)));
+let _lastPreviewSig = null;
+
 function updateReceiptPreview(){
-  renderReceiptToCanvas({ download: false });
+  // Если на чеке ничего не изменилось — не трогаем холст вообще
+  const sig = [selectedWords.join("|"), participant, receiptStamp(), logoReady()].join("#");
+  if (sig === _lastPreviewSig) return;
+  _lastPreviewSig = sig;
+  drawReceipt(previewCanvas, PREVIEW_SCALE);
 }
 
 // ===== Режим финала: прячем меню, превью занимает его место =====
@@ -736,7 +748,13 @@ const _previewEl = document.getElementById("preview");
 const _previewOriginalParent = _previewEl.parentNode;
 const _previewOriginalNext = _previewEl.nextSibling;
 
+let _finalMode = false;
+
 function setFinalMode(isFinal){
+  // Ничего не делаем, если режим уже такой — иначе DOM переставлялся при каждой отрисовке
+  if (isFinal === _finalMode) return;
+  _finalMode = isFinal;
+
   const titleEl = document.getElementById("title");
   const listEl = document.getElementById("list");
 
@@ -751,6 +769,11 @@ function setFinalMode(isFinal){
 
     // аккуратный отступ сверху
     _previewEl.style.marginTop = "12px";
+
+    // мягкое появление (только прозрачность, без сдвигов)
+    _previewEl.classList.remove("reveal");
+    void _previewEl.offsetWidth;
+    _previewEl.classList.add("reveal");
   } else {
     // возвращаем меню
     titleEl.style.display = "";
@@ -761,6 +784,7 @@ function setFinalMode(isFinal){
     else _previewOriginalParent.appendChild(_previewEl);
 
     _previewEl.style.marginTop = "";
+    _previewEl.classList.remove("reveal");
   }
 }
 
@@ -801,14 +825,12 @@ function goBack() {
 
   if (selectedWords.length > historyStack.length) {
     selectedWords.pop();
-      updateReceiptPreview();
     renderPage(currentPage);
     return;
   }
 
   selectedWords.pop();
   const prevPage = historyStack.pop() || "Закуски";
-  updateReceiptPreview();
   renderPage(prevPage);
 }
 
@@ -824,9 +846,32 @@ function resetPage() {
 }
 
 // ===== Генерация чека (скачать) =====
+let _saving = false;
+
 function generateReceipt(){
   if(selectedWords.length === 0) return alert("Выберите хотя бы одно блюдо");
-  renderReceiptToCanvas({ download: true });
+  if(_saving) return; // защита от двойного тапа
+  _saving = true;
+
+  // Отдельный холст в 2× качестве — превью на странице не трогаем
+  const out = document.createElement("canvas");
+  drawReceipt(out, 2);
+
+  // toBlob не блокирует интерфейс (в отличие от toDataURL, который
+  // синхронно кодировал картинку в base64 прямо в момент нажатия)
+  out.toBlob(blob => {
+    _saving = false;
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.download = "cheque.jpg";
+    link.href = url;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }, "image/jpeg", 0.95);
 }
 
 // ===== Инициализация запускается в самом конце файла =====
