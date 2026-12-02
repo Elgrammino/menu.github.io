@@ -310,7 +310,6 @@ button.receipt-action{
     cursor:pointer;
 }
 button.receipt-action:active{ background:var(--raised); }
-#receiptShare{ margin:12px auto 0; }
 #receiptDialog{
     width:min(340px, calc(100% - 32px));
     max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
@@ -495,7 +494,7 @@ button, .item, .back{
 </div>
 <h2 id="title"></h2>
 <div class="list-container" id="list"></div>
-<button class="main" onclick="generateReceipt()">Сгенерировать чек</button>
+<button type="button" class="main" id="receiptShare">Поделиться</button>
   <div id="timeCard">
   <div id="timeCardHead">
     <span id="timeLabel">🕒 Время на чеке</span>
@@ -522,7 +521,6 @@ button, .item, .back{
 
 <div id="preview">
   <div class="receipt-paper"><img id="previewImage" width="300" height="400" alt="Чек"></div>
-  <div><button type="button" class="receipt-action" id="receiptShare" hidden>Поделиться</button></div>
 </div>
 
 <dialog id="receiptDialog" aria-label="Просмотр чека">
@@ -827,7 +825,7 @@ async function shareReceipt(image){
       try {
         await navigator.share(shareData);
       } catch (error) {
-        if (error.name !== "AbortError") alert("Не удалось поделиться чеком. Попробуйте ещё раз или скачайте чек.");
+        if (error.name !== "AbortError") alert("Не удалось поделиться чеком. Попробуйте ещё раз.");
       }
       return;
     }
@@ -835,7 +833,13 @@ async function shareReceipt(image){
   downloadReceipt(data);
 }
 
-receiptShare.addEventListener("click", () => shareReceipt(previewImage));
+receiptShare.addEventListener("click", () => {
+  if (selectedWords.length === 0) {
+    alert("Выберите хотя бы одно блюдо");
+    return;
+  }
+  shareReceipt(previewImage);
+});
 receiptDialogShare.addEventListener("click", () => shareReceipt(receiptDialogImage));
 if (!supportsSharing) receiptDialogShare.textContent = "Скачать чек";
 
@@ -880,7 +884,6 @@ function setFinalMode(isFinal){
   // Ничего не делаем, если режим уже такой — иначе DOM переставлялся при каждой отрисовке
   if (isFinal === _finalMode) return;
   _finalMode = isFinal;
-  receiptShare.hidden = !isFinal || !supportsSharing;
 
   const titleEl = document.getElementById("title");
   const listEl = document.getElementById("list");
@@ -972,29 +975,7 @@ function resetPage() {
   renderPage("Закуски");
 }
 
-// ===== Генерация чека (скачать) =====
-let _saving = false;
-
-function generateReceipt(){
-  if(selectedWords.length === 0) return alert("Выберите хотя бы одно блюдо");
-  if(_saving) return; // защита от двойного тапа
-  _saving = true;
-
-  // Отдельный холст в 2× качестве — превью на странице не трогаем
-  const out = document.createElement("canvas");
-  drawReceipt(out, 2);
-
-  // toBlob не блокирует интерфейс (в отличие от toDataURL, который
-  // синхронно кодировал картинку в base64 прямо в момент нажатия)
-  out.toBlob(blob => {
-    _saving = false;
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    downloadReceipt(url);
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
-  }, "image/jpeg", 0.95);
-}
-
+// Запасной вариант, если браузер не умеет делиться JPEG.
 function downloadReceipt(url){
   const link = document.createElement("a");
   link.download = "cheque.jpg";
