@@ -268,21 +268,69 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
 #preview{
     margin-top:24px;
     text-align:center;
+}
+.receipt-paper{
+    position:relative;
+    display:inline-block;
+    vertical-align:top;
+    max-width:100%;
     filter: drop-shadow(0 10px 24px rgba(0,0,0,.45));
 }
-/* Постоянная картинка: доступно системное меню по долгому нажатию,
-   а обновление src без замены элемента не схлопывает блок превью. */
-#preview img{
+.receipt-paper::after{
+    content:"";
+    position:absolute;
+    inset:auto 0 0;
+    height:7px;
+    background: conic-gradient(from -45deg at bottom, transparent 90deg, var(--bg) 90deg) 50% / 14px 100%;
+    pointer-events:none;
+}
+#previewImage{
     width:260px;
     height:auto;
+    max-width:100%;
     background:#fff;
     border-radius:4px 4px 0 0;
-    display:inline-block;
-    vertical-align: top;
+    display:block;
     -webkit-touch-callout: default;
-    -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
-    mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
 }
+.home-screen #previewImage{
+    -webkit-touch-callout:none;
+    -webkit-user-select:none;
+    user-select:none;
+}
+button.receipt-action{
+    border:1px solid var(--line);
+    background:var(--surface);
+    border-radius:10px;
+    color:var(--text);
+    font-size:15px;
+    font-weight:600;
+    padding:10px 16px;
+    min-height:44px;
+    cursor:pointer;
+}
+button.receipt-action:active{ background:var(--raised); }
+#receiptShare{ margin:12px auto 0; }
+#receiptDialog{
+    width:min(340px, calc(100% - 32px));
+    max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
+    box-sizing:border-box;
+    padding:16px;
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    background:var(--bg);
+    color:var(--text);
+    overflow:auto;
+}
+#receiptDialog::backdrop{ background:rgba(0,0,0,.72); }
+#receiptDialogImage{
+    display:block;
+    width:100%;
+    max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 126px);
+    object-fit:contain;
+}
+#receiptDialog form{ display:flex; gap:8px; margin-top:12px; }
+#receiptDialog button{ flex:1; }
 
 /* Мягкое появление чека на месте меню после 4-го блюда */
 #preview.reveal{ animation: previewIn .22s ease both; }
@@ -291,7 +339,7 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
 @media (max-width:480px){
   .item { font-size:16px; padding:15px 16px; }
   h2 { font-size:20px; }
-  #preview img{ width:240px; }
+  #previewImage{ width:240px; }
   #participantInput { font-size:16px; }
 }
 
@@ -405,11 +453,13 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
 }
 #applyCustom:active{ transform:scale(0.94); }
 
-/* Запрет масштабирования и выделения */
+/* Отключаем зум двойным тапом, выделение — только на кнопках и пунктах меню. */
 html,
 body{
     touch-action: manipulation;
     overscroll-behavior: none;
+}
+button, .item, .back{
     -webkit-user-select: none;
     user-select: none;
 }
@@ -470,7 +520,18 @@ body{
 </div>
 <button class="main" id="resetBtn" onclick="resetPage()">Сброс</button>
 
-<div id="preview"><img id="previewImage" width="300" height="400" alt="Чек"></div>
+<div id="preview">
+  <div class="receipt-paper"><img id="previewImage" width="300" height="400" alt="Чек"></div>
+  <div><button type="button" class="receipt-action" id="receiptShare" hidden>Поделиться</button></div>
+</div>
+
+<dialog id="receiptDialog" aria-label="Просмотр чека">
+  <img id="receiptDialogImage" alt="Чек">
+  <form method="dialog">
+    <button class="receipt-action" type="submit">Закрыть</button>
+    <button class="receipt-action" type="button" id="receiptDialogShare">Поделиться</button>
+  </form>
+</dialog>
 
 <script>
 let historyStack = [];
@@ -735,16 +796,8 @@ const previewCanvas = document.createElement("canvas");
 const previewImage = document.getElementById("previewImage");
 const PREVIEW_SCALE = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 2)));
 let _lastPreviewSig = null;
-let _previewPressed = false;
-
-// Обновление часов не должно менять картинку во время долгого нажатия.
-previewImage.addEventListener("pointerdown", () => { _previewPressed = true; });
-window.addEventListener("pointerup", () => { _previewPressed = false; });
-window.addEventListener("pointercancel", () => { _previewPressed = false; });
-window.addEventListener("blur", () => { _previewPressed = false; });
 
 function updateReceiptPreview(){
-  if (_previewPressed) return;
   // Если на чеке ничего не изменилось — не трогаем картинку вообще
   const sig = [selectedWords.join("|"), participant, receiptStamp(), logoReady()].join("#");
   if (sig === _lastPreviewSig) return;
@@ -753,6 +806,67 @@ function updateReceiptPreview(){
   previewImage.height = previewCanvas.height;
   previewImage.src = previewCanvas.toDataURL("image/jpeg", 0.95);
   _lastPreviewSig = sig;
+}
+
+// Вкладка Safari показывает своё меню картинки. Веб-приложение с экрана
+// «Домой» может открывать просмотр само и передавать JPEG в меню iOS.
+const receiptShare = document.getElementById("receiptShare");
+const receiptDialog = document.getElementById("receiptDialog");
+const receiptDialogImage = document.getElementById("receiptDialogImage");
+const receiptDialogShare = document.getElementById("receiptDialogShare");
+const supportsSharing = typeof navigator.share === "function" && typeof navigator.canShare === "function";
+
+async function shareReceipt(image){
+  const data = image.src;
+  if (!data.startsWith("data:image/jpeg;base64,")) return;
+  if (supportsSharing) {
+    const bytes = Uint8Array.from(atob(data.slice(data.indexOf(",") + 1)), char => char.charCodeAt(0));
+    const file = new File([bytes], "cheque.jpg", { type: "image/jpeg" });
+    const shareData = { files: [file] };
+    if (navigator.canShare(shareData)) {
+      try {
+        await navigator.share(shareData);
+      } catch (error) {
+        if (error.name !== "AbortError") alert("Не удалось поделиться чеком. Попробуйте ещё раз или скачайте чек.");
+      }
+      return;
+    }
+  }
+  downloadReceipt(data);
+}
+
+receiptShare.addEventListener("click", () => shareReceipt(previewImage));
+receiptDialogShare.addEventListener("click", () => shareReceipt(receiptDialogImage));
+if (!supportsSharing) receiptDialogShare.textContent = "Скачать чек";
+
+if (navigator.standalone === true && typeof receiptDialog.showModal === "function") {
+  document.documentElement.classList.add("home-screen");
+  let holdTimer;
+  let startX, startY;
+
+  function cancelHold(){
+    clearTimeout(holdTimer);
+    holdTimer = undefined;
+  }
+
+  previewImage.addEventListener("pointerdown", event => {
+    if (event.pointerType !== "touch" || !event.isPrimary || !_finalMode) return;
+    cancelHold();
+    startX = event.clientX;
+    startY = event.clientY;
+    holdTimer = setTimeout(() => {
+      holdTimer = undefined;
+      if (!_finalMode || !previewImage.complete || !previewImage.naturalWidth || receiptDialog.open) return;
+      receiptDialogImage.src = previewImage.src;
+      receiptDialog.showModal();
+    }, 550);
+  });
+  previewImage.addEventListener("pointermove", event => {
+    if (holdTimer !== undefined && Math.hypot(event.clientX - startX, event.clientY - startY) > 10) cancelHold();
+  });
+  for (const event of ["pointerup", "pointercancel", "blur", "pagehide"]) {
+    window.addEventListener(event, cancelHold);
+  }
 }
 
 // ===== Режим финала: прячем меню, превью занимает его место =====
@@ -766,6 +880,7 @@ function setFinalMode(isFinal){
   // Ничего не делаем, если режим уже такой — иначе DOM переставлялся при каждой отрисовке
   if (isFinal === _finalMode) return;
   _finalMode = isFinal;
+  receiptShare.hidden = !isFinal || !supportsSharing;
 
   const titleEl = document.getElementById("title");
   const listEl = document.getElementById("list");
@@ -875,15 +990,19 @@ function generateReceipt(){
     _saving = false;
     if (!blob) return;
     const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.download = "cheque.jpg";
-    link.href = url;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
+    downloadReceipt(url);
     setTimeout(() => URL.revokeObjectURL(url), 10000);
   }, "image/jpeg", 0.95);
+}
+
+function downloadReceipt(url){
+  const link = document.createElement("a");
+  link.download = "cheque.jpg";
+  link.href = url;
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 // ===== Инициализация запускается в самом конце файла =====
@@ -935,7 +1054,7 @@ const applyCustomBtn = document.getElementById("applyCustom");
 function pad(n){ return n.toString().padStart(2, "0"); }
 
 // Обновляет часы и бейдж смещения, перерисовывает превью чека
-function refreshTimeUI(){
+function refreshTimeUI(refreshReceipt = true){
   const t = getOffsetTime();
   timeClockEl.textContent = `${pad(t.getHours())}:${pad(t.getMinutes())}`;
 
@@ -949,7 +1068,7 @@ function refreshTimeUI(){
   }
 
   localStorage.setItem("timeOffset", timeOffset);
-  updateReceiptPreview();
+  if (refreshReceipt) updateReceiptPreview();
 }
 
 function setOffset(newValue){
@@ -979,26 +1098,9 @@ customInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); applyCustomOffset(); }
 });
 
-// Держим часы «живыми», пока открыта страница
-setInterval(refreshTimeUI, 15000);
-
-// Запрет увеличения страницы двойным тапом (iPhone)
-let lastTouchEnd = 0;
-
-document.addEventListener("touchend", function (event) {
-    const now = Date.now();
-
-    // Кнопки, блюда и поля не трогаем — иначе быстрый второй тап
-    // (например, «+5» два раза подряд) терялся. Зум на них и так
-    // отключён через touch-action: manipulation.
-    const interactive = event.target.closest && event.target.closest("button, input, .item, .back, #preview img");
-
-    if (!interactive && now - lastTouchEnd <= 300) {
-        event.preventDefault();
-    }
-
-    lastTouchEnd = now;
-}, { passive: false });
+// Часы продолжают идти. Готовая картинка меняется только по действию
+// пользователя, чтобы её адрес не сменился, пока открыто меню iPhone.
+setInterval(() => refreshTimeUI(!_finalMode), 15000);
 
 // ===== Старт =====
 renderPage("Закуски");
