@@ -270,15 +270,16 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
     text-align:center;
     filter: drop-shadow(0 10px 24px rgba(0,0,0,.45));
 }
-/* Превью — это постоянный <canvas>: чек перерисовывается «на месте», без замены
-   элементов в DOM, поэтому страница больше не дёргается при каждом обновлении. */
-#preview canvas{
+/* Постоянная картинка: доступно системное меню по долгому нажатию,
+   а обновление src без замены элемента не схлопывает блок превью. */
+#preview img{
     width:260px;
     height:auto;
     background:#fff;
     border-radius:4px 4px 0 0;
     display:inline-block;
     vertical-align: top;
+    -webkit-touch-callout: default;
     -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
     mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%;
 }
@@ -290,7 +291,7 @@ button.main:active { transform: scale(0.98); background: var(--accent-press); }
 @media (max-width:480px){
   .item { font-size:16px; padding:15px 16px; }
   h2 { font-size:20px; }
-  #preview canvas{ width:240px; }
+  #preview img{ width:240px; }
   #participantInput { font-size:16px; }
 }
 
@@ -469,7 +470,7 @@ body{
 </div>
 <button class="main" id="resetBtn" onclick="resetPage()">Сброс</button>
 
-<div id="preview"><canvas id="previewCanvas" width="300" height="400"></canvas></div>
+<div id="preview"><img id="previewImage" width="300" height="400" alt="Чек"></div>
 
 <script>
 let historyStack = [];
@@ -728,19 +729,30 @@ function receiptStamp(){
 }
 
 // ===== Превью чека =====
-// Один постоянный canvas: перерисовываем содержимое «на месте».
-// Раньше превью каждый раз заменялось новой <img> (innerHTML), из-за чего
-// блок на миг схлопывался и всё, что ниже (кнопка, время), прыгало вверх-вниз.
-const previewCanvas = document.getElementById("previewCanvas");
+// Рисуем на отдельном холсте, показываем в одной постоянной <img>.
+// Телефон распознаёт её как картинку и предлагает сохранить или поделиться.
+const previewCanvas = document.createElement("canvas");
+const previewImage = document.getElementById("previewImage");
 const PREVIEW_SCALE = Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 2)));
 let _lastPreviewSig = null;
+let _previewPressed = false;
+
+// Обновление часов не должно менять картинку во время долгого нажатия.
+previewImage.addEventListener("pointerdown", () => { _previewPressed = true; });
+window.addEventListener("pointerup", () => { _previewPressed = false; });
+window.addEventListener("pointercancel", () => { _previewPressed = false; });
+window.addEventListener("blur", () => { _previewPressed = false; });
 
 function updateReceiptPreview(){
-  // Если на чеке ничего не изменилось — не трогаем холст вообще
+  if (_previewPressed) return;
+  // Если на чеке ничего не изменилось — не трогаем картинку вообще
   const sig = [selectedWords.join("|"), participant, receiptStamp(), logoReady()].join("#");
   if (sig === _lastPreviewSig) return;
-  _lastPreviewSig = sig;
   drawReceipt(previewCanvas, PREVIEW_SCALE);
+  previewImage.width = previewCanvas.width;
+  previewImage.height = previewCanvas.height;
+  previewImage.src = previewCanvas.toDataURL("image/jpeg", 0.95);
+  _lastPreviewSig = sig;
 }
 
 // ===== Режим финала: прячем меню, превью занимает его место =====
@@ -979,7 +991,7 @@ document.addEventListener("touchend", function (event) {
     // Кнопки, блюда и поля не трогаем — иначе быстрый второй тап
     // (например, «+5» два раза подряд) терялся. Зум на них и так
     // отключён через touch-action: manipulation.
-    const interactive = event.target.closest && event.target.closest("button, input, .item, .back");
+    const interactive = event.target.closest && event.target.closest("button, input, .item, .back, #preview img");
 
     if (!interactive && now - lastTouchEnd <= 300) {
         event.preventDefault();
